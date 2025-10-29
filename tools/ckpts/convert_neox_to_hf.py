@@ -1,3 +1,15 @@
+# /// script
+# dependencies = [
+#   "yaml",
+#   "tqdm",
+#   "torch",
+#   "transformers",
+#   "huggingface_hub",
+#   "megatron",
+# ]
+# ///
+
+
 # Copyright (c) 2023, EleutherAI
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -12,32 +24,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import argparse
 import os
 import sys
-
-import yaml
-import argparse
-from tqdm import tqdm
+from typing import List, Literal
 
 import torch
+import yaml
+from tqdm import tqdm
 from transformers import (
-    MistralConfig,
-    LlamaConfig,
-    GPTNeoXConfig,
-    AutoModelForCausalLM,
     AutoConfig,
+    AutoModelForCausalLM,
     AutoModelForSequenceClassification,
+    GPTNeoXConfig,
+    LlamaConfig,
+    MistralConfig,
 )
-
-from typing import List, Literal
 
 sys.path.append(
     os.path.abspath(
         os.path.join(os.path.dirname(__file__), os.path.pardir, os.path.pardir)
     )
 )
-from megatron.tokenizer import build_tokenizer
 
+from tokenizer_util import build_tokenizer
 
 """
 A script for converting saved NeoX Checkpoints to Huggingface (HF) compatible GPT-NeoX type models.
@@ -202,7 +212,7 @@ def load_partitions(
     """Returns a list containing all states from a model (across MP partitions)"""
 
     if sequential:
-        filename_format = f"mp_rank_{{i:02}}_model_states.pt"
+        filename_format = "mp_rank_{i:02}_model_states.pt"
     else:
         filename_format = f"layer_{layer_idx:02}-model_{{i:02}}-model_states.pt"
 
@@ -281,6 +291,7 @@ def create_config(neox_config, architecture="neox", is_rm=False, pad_token_id=-1
 
             self.rank = 0
 
+    print(neox_config)
     args = TokenizerArgs(neox_config)
     tokenizer = build_tokenizer(args)
     try:  # GPT2TokenizerFast raises NotImplementedError
@@ -394,9 +405,9 @@ def reshard_and_split_qkv(
     even when grouped-query attention is required.
     """
     for key, hf_keys in param_mapping.items():
-        assert (
-            isinstance(hf_keys, list) and len(hf_keys) == 3
-        ), "Must map QKV to precisely 3 resulting weight matrices."
+        assert isinstance(hf_keys, list) and len(hf_keys) == 3, (
+            "Must map QKV to precisely 3 resulting weight matrices."
+        )
 
     for key, hf_keys in param_mapping.items():
         # We first merge the QKV proj. across TP ranks
@@ -479,7 +490,7 @@ def convert(
     """
 
     ARCH = MODEL_KEYS[architecture]
-
+    print(loaded_config)
     hf_config = create_config(
         loaded_config, architecture=architecture, is_rm=is_rm, pad_token_id=pad_token_id
     )
@@ -556,9 +567,9 @@ def convert(
             )
         }
     )
-    assert (
-        hf_config.vocab_size == embed_in.weight.shape[0]
-    ), f"ERROR: calculated vocab size {hf_config.vocab_size} != embed param size {embed_in.shape[0]}"
+    assert hf_config.vocab_size == embed_in.weight.shape[0], (
+        f"ERROR: calculated vocab size {hf_config.vocab_size} != embed param size {embed_in.shape[0]}"
+    )
     ### End Embedding Layer ###
 
     # grab from 3rd layer to pass embeddings
@@ -576,7 +587,6 @@ def convert(
     ARCH = ARCH[mlp_naming]
 
     for layer_i in tqdm(range(get_key(loaded_config, "num-layers"))):
-
         # get layer from hf model
         hf_layer = hf_transformer.layers[layer_i]  # TODO: model module names
 
@@ -775,8 +785,6 @@ def convert(
 
 
 def main(input_args=None, overwrite_values=None):
-    from huggingface_hub import create_repo, HfApi
-
     parser = argparse.ArgumentParser(
         description="Merge MP partitions and convert to HF Model."
     )
@@ -831,12 +839,16 @@ def main(input_args=None, overwrite_values=None):
         "fp16",
         "bf16",
         "fp32",
-    ], f"expected --precision to be one of 'auto', 'fp16', 'bf16', 'fp32' but got '{args.precision}' !"
+    ], (
+        f"expected --precision to be one of 'auto', 'fp16', 'bf16', 'fp32' but got '{args.precision}' !"
+    )
     assert args.architecture in [
         "neox",
         "llama",
         "mistral",
-    ], f"expected --architecture to be one of 'neox', 'mistral', 'llama', but got '{args.architecture}' !"
+    ], (
+        f"expected --architecture to be one of 'neox', 'mistral', 'llama', but got '{args.architecture}' !"
+    )
 
     with open(args.config_file) as f:
         loaded_config = yaml.full_load(f)
@@ -909,7 +921,6 @@ def main(input_args=None, overwrite_values=None):
 
 
 if __name__ == "__main__":
-
     # before running script:
     # `pip install --upgrade transformers`
     # `huggingface-cli login`
